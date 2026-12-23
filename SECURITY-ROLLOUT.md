@@ -1,0 +1,9 @@
+# Staging security baseline
+
+**Do not deploy to production.** These rules intentionally fail closed for functions that currently require insecure cross-account access or expose mixed private/public user fields. They are not a launch-ready replacement for the matching service.
+
+- Existing `users` documents include private email, sexual orientation and blocking history. The rules allow verified owners to read/write their own document only, and deny directory queries. Build a separate opt-in public discovery projection with only reviewed fields, and a server-mediated bounded discovery query. Update iOS search/cards/profile reads accordingly. Public access to legacy user documents is not an acceptable workaround.
+- Send and confirm Firebase verification emails before allowing onboarding/data access; add rate limits and App Check before opening enrollment. Verify existing user migration and delete-account behavior without real accounts.
+- Swipes are owner-controlled, matching requires mutual likes and lack of blocking, thread messages require membership and authenticated sender. Client reciprocal match writes, cross-account block updates and account/thread deletion must move to an authorized transactional backend. Rules intentionally deny unsafe legacy behavior pending that implementation.
+- Storage writes are scoped by UID and validate declared JPEG content type and size. Content type metadata is not proof of image content; production needs server-side image decoding/moderation. Download URLs are bearer tokens: remove persistent public URLs, revoke legacy token URLs, and use authenticated access to photos only after explicit sharing consent.
+- Run emulator tests with synthetic users before deploying rules; deploy nothing to live Firebase until full product-flow testing, data migration, security review and privacy approval.

@@ -7,6 +7,7 @@
 
 import UIKit
 import FirebaseStorage
+import FirebaseAuth
 
 enum ImageUploaderError: Error {
     case invalidData
@@ -14,11 +15,15 @@ enum ImageUploaderError: Error {
 
 struct ImageUploader {
     func uploadImage(image: UIImage) async throws -> String {
-        guard let imageData = image.jpegData(compressionQuality: 0.5) else { throw ImageUploaderError.invalidData }
-        let ref = Storage.storage().reference(withPath: "/profile_images/\(NSUUID().uuidString)")
+        guard let uid = Auth.auth().currentUser?.uid,
+              let imageData = image.jpegData(compressionQuality: 0.5),
+              imageData.count <= 5 * 1024 * 1024 else { throw ImageUploaderError.invalidData }
+        let ref = Storage.storage().reference(withPath: "profile_images/\(uid)/\(NSUUID().uuidString)")
         
         do {
-            let _ = try await ref.putDataAsync(imageData)
+            let metadata = StorageMetadata()
+            metadata.contentType = "image/jpeg"
+            let _ = try await ref.putDataAsync(imageData, metadata: metadata)
             let url = try await ref.downloadURL()
             return url.absoluteString
         } catch {
