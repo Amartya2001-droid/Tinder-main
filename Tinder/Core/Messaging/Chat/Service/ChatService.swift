@@ -48,7 +48,8 @@ class ChatService: ChatServiceProtocol {
     
     func sendMessage(_ message: String, toThread thread: Thread?) async throws {
         guard let currentUid = Auth.auth().currentUser?.uid else { return }
-        guard let thread = thread else { return }
+        guard let thread = thread, thread.uids.contains(currentUid), thread.uids.contains(chatPartner.id),
+              !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, message.count <= 4000 else { return }
         
         let messageRef = FirestoreConstants.ThreadsCollection.document()
         let messageId = messageRef.documentID
@@ -96,7 +97,9 @@ private extension ChatService {
     }
     
     func chatQuery() -> Query? {
-        guard let threadId = thread?.id else { return nil }
+        guard let currentUid = Auth.auth().currentUser?.uid, let thread,
+              thread.uids.contains(currentUid) else { return nil }
+        let threadId = thread.id
         
         return FirestoreConstants
             .ThreadsCollection

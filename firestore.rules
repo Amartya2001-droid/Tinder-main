@@ -1,0 +1,86 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function owner(uid) { return signedIn() && request.auth.uid == uid; }
+    function profile(uid) { return get(/databases/$(database)/documents/users/$(uid)).data; }
+    function unblocked(a,b) {
+      return !(b in profile(a).blockedUIDs) && !(a in profile(b).blockedUIDs);
+    }
+    function mutual(a,b) {
+      return a != b && unblocked(a,b)
+        && get(/databases/$(database)/documents/users/$(a)/user-swipes/$(b)).data.didLike == 1
+        && get(/databases/$(database)/documents/users/$(b)/user-swipes/$(a)).data.didLike == 1;
+    }
+    function validProfile(d,uid) {
+      return d.keys().hasOnly(['id','fullname','email','age','profileImageURLs','bio','occupation','gender','sexualOrientation','blockedUIDs','blockedByUIDs','didCompleteOnboarding'])
+        && d.id == uid && d.email == request.auth.token.email && d.fullname is string
+        && d.fullname.size() <= 100 && d.age is int && d.age >= 18 && d.age <= 120
+        && d.profileImageURLs is list && d.profileImageURLs.size() <= 10
+        && d.get('bio','') is string && d.get('bio','').size() <= 2000
+        && d.occupation is string && d.occupation.size() <= 100
+        && d.blockedUIDs is list && d.blockedUIDs.size() <= 5000
+        && d.blockedByUIDs is list && d.didCompleteOnboarding is bool;
+    }
+    match /users/{uid} {
+      // This legacy document contains private email, blocking and orientation information.
+      // Deliberately do not allow discovery queries against it.
+      allow get: if owner(uid);
+      allow create: if owner(uid) && validProfile(request.resource.data,uid)
+        && request.resource.data.blockedUIDs.size() == 0
+        && request.resource.data.blockedByUIDs.size() == 0;
+      allow update: if owner(uid) && validProfile(request.resource.data,uid)
+        && request.resource.data.blockedByUIDs == resource.data.blockedByUIDs;
+      allow delete: if owner(uid);
+      match /user-swipes/{other} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && uid != other
+          && request.resource.data.keys().hasOnly(['uid','didLike'])
+          && request.resource.data.uid == other
+          && request.resource.data.didLike in [0,1];
+      }
+      match /user-matches/{mid} {
+        allow read, delete: if owner(uid);
+        // The existing client writes the reciprocal match directly. Do not allow cross-account
+        // writes until a trusted transactional matching service is implemented.
+        allow create: if owner(uid) && request.resource.data.keys().hasOnly(['id','userId','matchTimestamp'])
+          && request.resource.data.id == mid && request.resource.data.userId is string
+          && request.resource.data.matchTimestamp is timestamp
+          && mutual(uid, request.resource.data.userId);
+      }
+    }
+    function threadMembers(t) {
+      return t.uids is list && t.uids.size() == 2
+        && t.uids[0] is string && t.uids[1] is string && t.uids[0] != t.uids[1]
+        && request.auth.uid in t.uids;
+    }
+    function canMessage(t) {
+      return signedIn() && threadMembers(t) && mutual(t.uids[0],t.uids[1]);
+    }
+    function validMessage(m,t,mid) {
+      return m.keys().hasOnly(['id','fromId','toId','text','timestamp','read'])
+        && m.id == mid && m.fromId == request.auth.uid && m.toId != m.fromId
+        && m.fromId in t.uids && m.toId in t.uids && m.text is string
+        && m.text.size() > 0 && m.text.size() <= 4000 && m.timestamp is timestamp && m.read == false;
+    }
+    match /threads/{tid} {
+      allow read: if signedIn() && request.auth.uid in resource.data.uids;
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['id','uids','lastMessage','lastUpdated'])
+        && request.resource.data.id == tid && request.resource.data.lastUpdated is timestamp
+        && request.resource.data.get('lastMessage',null) == null
+        && canMessage(request.resource.data);
+      allow update: if canMessage(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessage','lastUpdated'])
+        && request.resource.data.lastUpdated is timestamp
+        && validMessage(request.resource.data.lastMessage,resource.data,request.resource.data.lastMessage.id)
+        && request.resource.data.lastMessage == get(/databases/$(database)/documents/threads/$(tid)/messages/$(request.resource.data.lastMessage.id)).data;
+      // Deletion of the full thread and orphaned messages requires a trusted cleanup job.
+      match /messages/{mid} {
+        function thread() { return get(/databases/$(database)/documents/threads/$(tid)).data; }
+        allow read: if signedIn() && request.auth.uid in thread().uids;
+        allow create: if canMessage(thread()) && validMessage(request.resource.data,thread(),mid);
+      }
+    }
+    match /{path=**} { allow read, write: if false; }
+  }
+}

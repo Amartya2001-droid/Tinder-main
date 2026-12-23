@@ -13,9 +13,10 @@ struct EditProfileService {
     private let imageUploader = ImageUploader()
     
     func saveUserData(_ user: User) async throws {
+        guard let uid = Auth.auth().currentUser?.uid, uid == user.id else { throw UserError.invalidUserId }
         do {
             let userData = try Firestore.Encoder().encode(user)
-            try await FirestoreConstants.UserCollection.document(user.id).setData(userData)
+            try await FirestoreConstants.UserCollection.document(uid).setData(userData)
         } catch {
             throw error
         }
